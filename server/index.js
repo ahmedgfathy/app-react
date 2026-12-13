@@ -375,27 +375,6 @@ app.get("/api/chats", requireUser, wrap(async (req, res) => {
 let statsCache = { at: 0, row: null };
 const searchCache = new Map();
 
-app.get("/api/health", wrap(async (req, res) => {
-  let dbHost = "not set";
-  try {
-    const u = new URL(process.env.DATABASE_URL || "");
-    dbHost = u.hostname || "unknown";
-  } catch {
-    dbHost = "invalid url";
-  }
-  let counts = { messages: -1, chats: -1, users: -1 };
-  try {
-    counts = {
-      messages: await prisma.message.count(),
-      chats: await prisma.chat.count(),
-      users: await prisma.user.count(),
-    };
-  } catch (err) {
-    counts = { error: String(err.message).slice(0, 200) };
-  }
-  res.json({ ok: true, dbHost, counts, env: process.env.VERCEL ? "vercel" : "local" });
-}));
-
 app.get("/api/stats", requireUser, wrap(async (req, res) => {
   if (statsCache.row && Date.now() - statsCache.at < 300000) return res.json(statsCache.row);
   const [row] = await prisma.$queryRaw`
