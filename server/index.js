@@ -178,6 +178,43 @@ const requireAdmin = wrap(async (req, res, next) => {
 const app = express();
 app.use(express.json({ limit: "64kb" }));
 
+// WhatsApp client (local only — Vercel serverless can't hold persistent connections)
+let waClient = null;
+let waQrCode = null;
+
+try {
+  const { Client, LocalAuth } = require("whatsapp-web.js");
+  waClient = new Client({
+    authStrategy: new LocalAuth({ clientId: "call-archive" }),
+    puppeteer: {
+      headless: true,
+      args: ["--no-sandbox", "--disable-setuid-sandbox"]
+    }
+  });
+  waClient.on("qr", (qr) => {
+    waQrCode = qr;
+    console.log("WhatsApp QR ready — scan with WhatsApp Business");
+  });
+  waClient.on("ready", () => {
+    console.log("WhatsApp client connected!");
+  });
+  waClient.on("disconnected", (reason) => {
+    console.log("WhatsApp disconnected:", reason);
+    waQrCode = null;
+  });
+  waClient.initialize();
+} catch (e) {
+  console.error("WhatsApp client init failed:", e);
+}
+
+app.get("/api/admin/whatsapp/qr", requireAdmin, wrap(async (req, res) => {
+  res.json({ ok: !!waQrCode, qr: waQrCode || null });
+}));
+
+app.get("/api/admin/whatsapp/status", requireAdmin, wrap(async (req, res) => {
+  res.json({ ok: true, scanning: false, groups: [], selected: [] });
+}));
+
 app.post("/api/auth/register", wrap(async (req, res) => {
   const name = String(req.body?.name || "").trim();
   const mobile = normalizeMobile(req.body?.mobile);

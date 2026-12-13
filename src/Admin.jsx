@@ -248,23 +248,25 @@ export default function Admin({ user, onLogout }) {
         <div className="status-panel">
           <h2>مسح المجموعات</h2>
           <p className="muted">يمكن للإدارة مسح المجموعات وربطها بالتطبيق. الرسائل من المجموعات المرتبطة ستظهر فوراً.</p>
-          {wa.scanning && (
-            <div className="state">
-              <h2>جاري المسح</h2>
-              <p>تم العثور على {wa.groups.length} مجموعات. حدد المجموعات المراد ربطها.</p>
+          <div className="status-card" style="margin-bottom: 18px;">
+            <h3>رمز الاستجابة السريعة (QR)</h3>
+            <div id="wa-qr" style="width: 180px; height: 180px; margin: 0 auto; background: var(--ink-1); border: 1px solid var(--line-2); border-radius: 8; display: grid; place-items: center; color: var(--muted);">
+              {wa.qr ? "QR جاهز" : "جارٍ التحميل..."}
             </div>
-          )}
-          {wa.error && <div className="auth-error" role="alert">{wa.error}</div>}
-          <div className="status-grid">
-            <div className="status-card">
+            <small className="muted" style="display: block; text-align: center; margin-top: 8px;">
+              أنقر لتهيئة واتساب
+            </small>
+          </div>
+          <div className="status-grid" style="gap: 24px; align-items: flex-start;">
+            <div className="status-card" style="max-width: 500px;">
               <h3>المجموعات المكتشفة</h3>
-              {wa.groups.length === 0 && <p className="muted">لا توجد مجموعات بعد. اضغط بدء المسح لبحث المجموعات.</p>}
+              {wa.groups.length === 0 && <p className="muted">لا توجد مجموعات بعد. اضغط "تهيئة واتساب" أولاً.</p>}
               {wa.groups.length > 0 && (
                 <ul>
                   {wa.groups.map((g) => (
-                    <li key={g.id}>
+                    <li key={g.id} style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px dashed var(--line); font-size: 13px;">
                       <span>{g.name}</span>
-                      <label>
+                      <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
                         <input
                           type="checkbox"
                           checked={wa.selected.includes(g.id)}
@@ -282,7 +284,7 @@ export default function Admin({ user, onLogout }) {
                 </ul>
               )}
             </div>
-            <div className="status-card">
+            <div className="status-card" style="max-width: 500px;">
               <h3>المجموعات المحددة</h3>
               {wa.selected.length === 0 && <p className="muted">لا توجد مجموعات محددة.</p>}
               {wa.selected.length > 0 && (
@@ -290,7 +292,7 @@ export default function Admin({ user, onLogout }) {
                   {wa.selected.map((id) => {
                     const g = wa.groups.find((x) => x.id === id);
                     return (
-                      <li key={id}>
+                      <li key={id} style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px dashed var(--line); font-size: 13px;">
                         <span>{g ? g.name : `مجموعة ${id}`}</span>
                         <button
                           type="button"
@@ -311,11 +313,19 @@ export default function Admin({ user, onLogout }) {
             <button
               type="button"
               className="btn btn-primary block"
-              onClick={() => setWa({ ...wa, scanning: true, groups: [], selected: [] })}
+              onClick={() => {
+                fetch("/api/admin/whatsapp/qr")
+                  .then((r) => r.json())
+                  .then((j) => {
+                    setWa({ ...wa, qr: j.qr, scanning: j.ok });
+                  });
+              }}
             >
-              بدء البحث عن المجموعات
+              تهيئة واتساب
             </button>
-            <p className="muted">هذه الميزة تتطلب دمج مكتبة واتساب ويب أو خدمة واتساب للأعمال. النتائج المعروضة تجريبية للتخطيط.</p>
+            <p className="muted" style="margin-top: 8px;">
+              يتم مسح الرمز بواسطة تطبيق واتساب بيزنس على الموبايل. بعد الاتصال سيتم اكتشاف المجموعات تلقائياً.
+            </p>
           </div>
         </div>
       )}
