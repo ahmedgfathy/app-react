@@ -1,0 +1,91 @@
+// Prisma schema for the chat archive and the user accounts.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Chat {
+  id         Int       @id
+  name       String
+  sourceFile String    @map("source_file")
+  messages   Message[]
+  media      Media[]
+
+  @@map("chats")
+}
+
+model Message {
+  id          Int     @id
+  chatId      Int     @map("chat_id")
+  sentAt      String  @map("sent_at")
+  sentDate    String  @map("sent_date")
+  sender      String?
+  senderPhone String? @map("sender_phone")
+  body        String  @default("")
+  isMedia     Int     @default(0) @map("is_media")
+  isDeleted   Int     @default(0) @map("is_deleted")
+  isSystem    Int     @default(0) @map("is_system")
+  phones      String?
+  lineNo      Int?    @map("line_no")
+
+  chat  Chat    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  media Media[]
+
+  @@index([chatId, sentAt])
+  @@index([sentDate])
+  @@index([sentAt])
+  @@index([senderPhone])
+  @@map("messages")
+}
+
+model Media {
+  id          Int     @id @default(autoincrement())
+  messageId   Int?    @map("message_id")
+  chatId      Int?    @map("chat_id")
+  filename    String
+  storagePath String? @map("storage_path")
+  kind        String
+  sizeBytes   Int     @default(0) @map("size_bytes")
+  fileDate    String? @map("file_date")
+
+  message Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  chat    Chat?    @relation(fields: [chatId], references: [id], onDelete: SetNull)
+
+  @@index([messageId])
+  @@index([chatId])
+  @@map("media")
+}
+
+model User {
+  id          Int       @id @default(autoincrement())
+  name        String
+  mobile      String    @unique
+  password    String
+  role        String    @default("user")
+  status      String    @default("pending")
+  createdAt   String    @map("created_at")
+  activatedAt String?   @map("activated_at")
+  subStart    String?   @map("sub_start")
+  subEnd      String?   @map("sub_end")
+  deletedAt   String?   @map("deleted_at")
+  lastLoginAt String?   @map("last_login_at")
+  sessions    Session[]
+
+  @@map("users")
+}
+
+model Session {
+  token     String @id
+  userId    Int    @map("user_id")
+  createdAt String @map("created_at")
+  expiresAt String @map("expires_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
