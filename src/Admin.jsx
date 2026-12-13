@@ -31,6 +31,10 @@ export default function Admin({ user, onLogout }) {
   const [status, setStatus] = useState(null);
   const [statusError, setStatusError] = useState("");
   const [statusLoading, setStatusLoading] = useState(false);
+  const [waQrCode, setWaQrCode] = useState(null);
+  const [waGroups, setWaGroups] = useState([]);
+  const [waSelected, setWaSelected] = useState([]);
+  const [waBusy, setWaBusy] = useState(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -94,6 +98,13 @@ export default function Admin({ user, onLogout }) {
 
   const items = data?.items || [];
 
+  const handleWaSelectChange = (g) => {
+    const selected = waSelected.includes(g.id)
+      ? waSelected.filter((x) => x !== g.id)
+      : [...waSelected, g.id];
+    setWaSelected(selected);
+  };
+
   return (
     <div className="admin">
       <header className="admin-head">
@@ -110,6 +121,7 @@ export default function Admin({ user, onLogout }) {
       <div className="admin-tabs" role="tablist">
         <button type="button" className={tab === "users" ? "is-active" : ""} onClick={() => setTab("users")}>الأعضاء</button>
         <button type="button" className={tab === "status" ? "is-active" : ""} onClick={() => setTab("status")}>حالة النظام</button>
+        <button type="button" className={tab === "whatsapp" ? "is-active" : ""} onClick={() => setTab("whatsapp")}>واتساب</button>
       </div>
 
       {tab === "users" && data && (
@@ -228,6 +240,40 @@ export default function Admin({ user, onLogout }) {
                 </ul>
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {tab === "whatsapp" && (
+        <div className="whatsapp-panel" dir="rtl">
+          <h3>واتساب إنترنت</h3>
+          {waBusy && <div className="state"><h2>جاري التحميل…</h2></div>}
+          {waQrCode ? <div className="qr-code" dir="ltr">{waQrCode}</div> : <div className="state"><h2>اضغط زر المسح لربط واتساب</h2></div>}
+          {waGroups.length > 0 && (
+            <div className="groups-list">
+              <h4>المجموعات</h4>
+              {waGroups.map((g) => (
+                <label key={g.id} className="group-item">
+                  <input
+                    type="checkbox"
+                    checked={waSelected.includes(g.id)}
+                    onChange={handleWaSelectChange(g)}
+                  />
+                  <span>{g.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          {waSelected.length > 0 && (
+            <div className="selected-groups">
+              <h4>المجموعات المختارة: {waSelected.length}</h4>
+              {waSelected.map((id) => (
+                <span key={id} className="chip">{waGroups.find((g) => g.id === id)?.name || "مجموعة"}</span>
+              ))}
+            </div>
+          )}
+          {(!waQrCode || waSelected.length > 0) && (
+            <button type="button" className="btn btn-primary" onClick={() => setWaBusy(true)}>ابدأ المسح</button>
           )}
         </div>
       )}
