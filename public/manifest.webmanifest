@@ -10,12 +10,5 @@
   "theme_color": "#0a0f11",
   "lang": "ar",
   "dir": "rtl",
-  "icons": [
-    {
-      "src": "/logo.jpg",
-      "sizes": "512x512",
-      "type": "image/jpeg",
-      "purpose": "any maskable"
-    }
-  ]
+  "icons": []
 }

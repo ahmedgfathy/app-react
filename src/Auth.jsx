@@ -90,7 +90,6 @@ export default function Auth({ onLogin }) {
     <div className="auth-wrap">
       <div className="auth-card">
         <div className="auth-brand">
-          <img className="auth-logo-img" src="/logo.svg" alt="" aria-hidden="true" />
           <div>
             <h1>سجل محادثات الوسيط العقاري</h1>
             <p>دخول الأعضاء فقط</p>
