@@ -24,6 +24,7 @@ function daysText(user) {
 
 export default function Admin({ user, onLogout }) {
   const [tab, setTab] = useState("users");
+  const [wa, setWa] = useState({ scanning: false, groups: [], selected: [] });
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState(null);
@@ -70,6 +71,16 @@ export default function Admin({ user, onLogout }) {
     const id = setInterval(loadStatus, 30000);
     return () => clearInterval(id);
   }, [tab, loadStatus]);
+  useEffect(() => {
+    if (tab !== "whatsapp") return;
+    const id = setInterval(() => {
+      fetch("/api/admin/whatsapp/status")
+        .then((r) => r.json())
+        .then((j) => setWa(j))
+        .catch(() => {});
+    }, 30000);
+    return () => clearInterval(id);
+  }, [tab]);
 
   async function act(id, action) {
     if (action === "delete" && !window.confirm("حذف هذا المستخدم؟ لن يستطيع الدخول أو التسجيل بهذا الرقم مرة أخرى.")) return;
@@ -109,6 +120,7 @@ export default function Admin({ user, onLogout }) {
 
       <div className="admin-tabs" role="tablist">
         <button type="button" className={tab === "users" ? "is-active" : ""} onClick={() => setTab("users")}>الأعضاء</button>
+        <button type="button" className={tab === "whatsapp" ? "is-active" : ""} onClick={() => setTab("whatsapp")}>مسح المجموعات</button>
         <button type="button" className={tab === "status" ? "is-active" : ""} onClick={() => setTab("status")}>حالة النظام</button>
       </div>
 
@@ -226,6 +238,66 @@ export default function Admin({ user, onLogout }) {
                   <li><span>الذاكرة (Heap)</span><b>{Math.round(status.server.memory.heapUsed / 1024 / 1024)} / {Math.round(status.server.memory.heapTotal / 1024 / 1024)} MB</b></li>
                   <li><span>الوقت</span><b dir="ltr">{status.server.now}</b></li>
                 </ul>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "whatsapp" && (
+        <div className="status-panel" style="padding: 24px 18px 48px;">
+          <h2>مسح المجموعات</h2>
+          <p className="muted" style="margin-bottom: 18px;">يمكن للإدارة مسح رموز QR للمجموعات وربطها بالتطبيق. الرسائل من المجموعات المرتبطة ستظهر فوراً.</p>
+          {wa.scanning && (
+            <div className="state" style="margin-bottom: 18px;">
+              <h2>جاري المسح</h2>
+              <p>تم العثور على {wa.groups.length} مجموعات. حدد المجموعات المراد ربطها.</p>
+            </div>
+          )}
+          {wa.error && <div className="auth-error" role="alert">{wa.error}</div>}
+          {(!wa.scanning || wa.groups.length > 0) && (
+            <div className="status-grid" style="gap: 24px;">
+              <div className="status-card" style="max-width: 500px;">
+                <h3>المجموعات المكتشفة</h3>
+                {wa.groups.length === 0 && <p className="muted">لا توجد مجموعات بعد. اضغط "بدء المسح" لبحث المجموعات.</p>
+                <ul style="max-height: 300px; overflow-y: auto; margin: 8px 0; padding: 8px; background: var(--ink-1); border-radius: 8; border: 1px solid var(--line-2);">
+                  {wa.groups.map((g, i) => (
+                    <li key={g.id} style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px dashed var(--line); font-size: 13px;">
+                      <span>{g.name}</span>
+                      <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                        <input type="checkbox" checked={wa.selected.includes(g.id)} onChange={(e) => {
+                          const selected = [...wa.selected];
+                          if (e.target.checked) selected.push(g.id); else selected.splice(selected.indexOf(g.id), 1);
+                          setWa({ ...wa, selected });
+                        }}
+                        <span style="width: 18px; height: 18px; flex-shrink: 0; border: 1px solid var(--line-2); border-radius: 4; margin-right: 6px;"></span>
+                        اختيار
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                </div>
+                <div className="status-card" style="max-width: 500px;">
+                  <h3>المجموعات المحددة</h3>
+                  {wa.selected.length === 0 && <p className="muted">لا توجد مجموعات محددة.</p>
+                  <ul style="max-height: 200px; overflow-y: auto; margin: 8px 0; padding: 8px; background: var(--ink-1); border-radius: 8; border: 1px solid var(--line-2);">
+                    {wa.selected.map((id) => (
+                      <li key={id} style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px dashed var(--line); font-size: 13px;">
+                        <span>مجموعة {id}</span>
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => {
+                          const selected = wa.selected.filter((i) => i !== id);
+                          setWa({ ...wa, selected });
+                        }}>إلغاء</button>
+                      </li>
+                    ))}
+                  </ul>
+                  </div>
+                </div>
+              </div>
+              <div className="status-card">
+                <h3>الإجراءات</h3>
+                <button type="button" className="btn btn-primary" onClick={() => setWa({ ...wa, scanning: true, groups: [], selected: [] })} style="width: 100%; margin-top: 8px;">بدء البحث عن المجموعات</button>
+                <p className="muted" style="margin-top: 8px;">هذا الميزة تتطلب دمج مكتبة whatsapp-web.js أو خدمة واتساب بيزنس. النتائج المعروضة وهمية للتخطيط.</p>
               </div>
             </div>
           )}

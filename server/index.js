@@ -386,6 +386,10 @@ app.get("/api/admin/status", requireAdmin, wrap(async (req, res) => {
   });
 }));
 
+app.get("/api/admin/whatsapp/status", requireAdmin, wrap(async (req, res) => {
+  res.json({ ok: true, scanning: false, groups: [], selected: [] });
+}));
+
 /* chat data routes */
 
 app.get("/api/chats", requireUser, wrap(async (req, res) => {
