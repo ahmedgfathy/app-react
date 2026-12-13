@@ -1,6 +1,6 @@
 // Express server for the chat archive. All data comes from Prisma Postgres.
 import express from "express";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, statSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, extname, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -19,14 +19,21 @@ try {
   /* .env is optional when the host sets the variable */
 }
 
+// Use createRequire to make require() work in ESM mode
+const { createRequire } = await import("module");
+const require = createRequire(import.meta.url);
+
 const SUB_DAYS = 30;
 const SUB_PRICE = "100";
-const INSTAPAY = "ahmedgfathy@instapay";
+const INSTAPAY = "01104807751";
+const VODAFONE_CASH = "01002778090";
 const ADMIN_MOBILE = process.env.ADMIN_MOBILE || "01002778090";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "ZeroCall20!@H";
 const SESSION_DAYS = 30;
 
 const prisma = new PrismaClient();
+const edgePath = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const browserExecutablePath = process.env.CHROME_EXECUTABLE_PATH || (existsSync(edgePath) ? edgePath : undefined);
 
 /* ---------- small helpers ---------- */
 
@@ -40,7 +47,10 @@ const nowIso = () => new Date().toISOString();
 
 // Accept Arabic-Indic digits, spaces, dashes and a 20 country code.
 function normalizeMobile(value) {
-  const map = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9", "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4", "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9" };
+  const map = {
+    "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9",
+    "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4", "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
+  };
   let s = String(value ?? "").replace(/[٠-٩۰-۹]/g, (d) => map[d] || d).replace(/[^\d]/g, "");
   if (s.startsWith("0020")) s = s.slice(4);
   else if (s.startsWith("20") && s.length === 12) s = s.slice(2);
@@ -177,43 +187,300 @@ const requireAdmin = wrap(async (req, res, next) => {
 
 const app = express();
 app.use(express.json({ limit: "64kb" }));
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
-// WhatsApp client (local only — Vercel serverless can't hold persistent connections)
+/* ---------- WhatsApp client ---------- */
+
 let waClient = null;
-let waQrCode = null;
+let waQrImage = null;
+let waQrRaw = null;
+let waState = process.env.VERCEL ? "disabled" : "initializing";
+let waError = "";
+let waGroups = [];
+let waSelected = [];
+let waStarting = false;
+let waGroupRefreshPromise = null;
+let waGroupsLoaded = false;
+let waGroupsRefreshedAt = 0;
 
+// Load previously selected groups from local storage
+const WA_SEL_FILE = join(MEDIA_DIR, "whatsapp-selected.json");
 try {
-  const { Client, LocalAuth } = require("whatsapp-web.js");
-  waClient = new Client({
-    authStrategy: new LocalAuth({ clientId: "call-archive" }),
-    puppeteer: {
-      headless: true,
-      args: ["--no-sandbox", "--disable-setuid-sandbox"]
-    }
-  });
-  waClient.on("qr", (qr) => {
-    waQrCode = qr;
-    console.log("WhatsApp QR ready — scan with WhatsApp Business");
-  });
-  waClient.on("ready", () => {
-    console.log("WhatsApp client connected!");
-  });
-  waClient.on("disconnected", (reason) => {
-    console.log("WhatsApp disconnected:", reason);
-    waQrCode = null;
-  });
-  waClient.initialize();
-} catch (e) {
-  console.error("WhatsApp client init failed:", e);
+  if (existsSync(WA_SEL_FILE)) {
+    const parsed = JSON.parse(readFileSync(WA_SEL_FILE, "utf8"));
+    if (Array.isArray(parsed)) waSelected = parsed.filter((x) => typeof x === "string");
+  }
+} catch {}
+
+function saveWaSelected() {
+  try {
+    mkdirSync(MEDIA_DIR, { recursive: true });
+    writeFileSync(WA_SEL_FILE, JSON.stringify(waSelected), "utf8");
+  } catch (e) {
+    console.error("Save WA selection failed:", e.message);
+  }
 }
 
+async function refreshWaGroups() {
+  const client = waClient;
+  if (!client || waState !== "ready") return;
+  if (waGroupsLoaded && Date.now() - waGroupsRefreshedAt < 15000) return;
+  if (waGroupRefreshPromise) return waGroupRefreshPromise;
+
+  waGroupRefreshPromise = (async () => {
+    try {
+      const groups = await client.pupPage.evaluate(() => {
+        const chats = window.require("WAWebCollections").Chat.getModelsArray();
+        return chats
+          .map((chat) => {
+            const id = chat.id?._serialized;
+            if (!id?.endsWith("@g.us")) return null;
+            return { id, name: chat.formattedTitle || chat.name || id };
+          })
+          .filter(Boolean);
+      });
+      if (waClient !== client || waState !== "ready") return;
+      waGroups = groups;
+      waGroups.sort((a, b) => a.name.localeCompare(b.name, "ar"));
+      waError = "";
+      waGroupsLoaded = true;
+      waGroupsRefreshedAt = Date.now();
+      console.log("WhatsApp groups loaded:", waGroups.length);
+    } catch (e) {
+      if (waClient !== client) return;
+      waError = String(e.message || e);
+      waGroupsLoaded = true;
+      waGroupsRefreshedAt = Date.now();
+      console.error("WA groups load failed:", e);
+    } finally {
+      waGroupRefreshPromise = null;
+    }
+  })();
+  return waGroupRefreshPromise;
+}
+
+function initWhatsApp() {
+  if (process.env.VERCEL) {
+    waState = "disabled";
+    return;
+  }
+  if (waStarting || (waClient && ["initializing", "qr", "authenticated", "ready"].includes(waState))) return;
+
+  waStarting = true;
+  waError = "";
+  waQrImage = null;
+  waQrRaw = null;
+  waGroups = [];
+  waGroupsLoaded = false;
+  waGroupsRefreshedAt = 0;
+  waState = "initializing";
+  const previousClient = waClient;
+  waClient = null;
+
+  void (async () => {
+    try {
+      if (previousClient) await previousClient.destroy();
+
+      const { Client, LocalAuth } = require("whatsapp-web.js");
+      const client = new Client({
+        authStrategy: new LocalAuth({ clientId: "call-archive" }),
+        puppeteer: {
+          ...(browserExecutablePath ? { executablePath: browserExecutablePath } : {}),
+          headless: true,
+          args: ["--no-sandbox", "--disable-setuid-sandbox"],
+        },
+      });
+      waClient = client;
+      const isCurrentClient = () => waClient === client;
+
+      client.on("qr", (qr) => {
+        if (!isCurrentClient()) return;
+        waQrRaw = qr;
+        waState = "qr";
+        waError = "";
+        try {
+          const QRCode = require("qrcode");
+          QRCode.toDataURL(qr, { margin: 1, width: 320 })
+            .then((url) => { if (isCurrentClient()) waQrImage = url; })
+            .catch((e) => {
+              if (!isCurrentClient()) return;
+              waError = String(e.message || e);
+              console.error("QR code generation failed:", e);
+            });
+        } catch (e) {
+          waError = String(e.message || e);
+          console.error("QR code generation failed:", e);
+          waQrImage = null;
+        }
+        console.log("WhatsApp QR ready - scan with WhatsApp Business");
+      });
+      client.on("authenticated", () => {
+        if (!isCurrentClient()) return;
+        waState = "authenticated";
+        waError = "";
+        waQrRaw = null;
+        waQrImage = null;
+        console.log("WhatsApp authenticated");
+      });
+      client.on("ready", async () => {
+        if (!isCurrentClient()) return;
+        waState = "ready";
+        waError = "";
+        waQrRaw = null;
+        waQrImage = null;
+        console.log("WhatsApp client ready");
+        await refreshWaGroups();
+      });
+      client.on("disconnected", (reason) => {
+        if (!isCurrentClient()) return;
+        waState = "disconnected";
+        waQrRaw = null;
+        waQrImage = null;
+        waGroups = [];
+        waGroupsLoaded = false;
+        waGroupsRefreshedAt = 0;
+        console.log("WhatsApp disconnected:", reason);
+      });
+      client.on("message", async (msg) => {
+        if (!isCurrentClient()) return;
+        // Save live messages to DB (only from selected groups)
+        try {
+          if (!msg.from) return;
+          if (waSelected.length && !waSelected.includes(msg.from)) return;
+          const chat = await msg.getChat().catch(() => null);
+          if (!chat || !chat.isGroup) return;
+          let chatRow = await prisma.chat.findFirst({ where: { name: chat.name || msg.from } });
+          if (!chatRow) {
+            const aggChat = await prisma.chat.aggregate({ _max: { id: true } });
+            chatRow = await prisma.chat.create({ data: { id: (aggChat._max.id || 0) + 1, name: chat.name || msg.from, sourceFile: "whatsapp-live:" + msg.from } });
+          }
+          const chatId = chatRow.id;
+          const contact = await msg.getContact().catch(() => null);
+          const senderPhone = String(msg.author || msg.from || "").replace(/@.*$/, "").replace(/[^\d]/g, "") || null;
+          const sender = contact?.pushname || contact?.name || senderPhone || "WhatsApp";
+          const when = new Date((msg.timestamp || Math.floor(Date.now() / 1000)) * 1000);
+          const bodyText = msg.body || "";
+          const phonesFound = [...new Set(bodyText.match(/01[0125]\d{8}/g) || [])];
+          const agg = await prisma.message.aggregate({ _max: { id: true } });
+          const mid = (agg._max.id || 0) + 1;
+          await prisma.message.create({
+            data: {
+              id: mid,
+              chatId,
+              sentAt: when.toISOString(),
+              sentDate: when.toISOString().slice(0, 10),
+              sender,
+              senderPhone,
+              body: bodyText,
+              isMedia: msg.hasMedia ? 1 : 0,
+              isDeleted: 0,
+              isSystem: msg.type === "e2e_notification" ? 1 : 0,
+              phones: phonesFound.length ? phonesFound.join(",") : null,
+              lineNo: null,
+            },
+          });
+          if (msg.hasMedia) {
+            try {
+              const media = await msg.downloadMedia();
+              if (media && media.data) {
+                const extMap = {
+                  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+                  "video/mp4": "mp4", "video/quicktime": "mov", "audio/ogg": "opus", "audio/mpeg": "mp3",
+                  "application/pdf": "pdf",
+                };
+                const ext = extMap[media.mimetype] || "bin";
+                const fname = `live-${Date.now()}.${ext}`;
+                mkdirSync(MEDIA_DIR, { recursive: true });
+                writeFileSync(join(MEDIA_DIR, fname), Buffer.from(media.data, "base64"));
+                await prisma.media.create({
+                  data: { messageId: mid, chatId, filename: fname, storagePath: fname, kind: (media.mimetype || "").split("/")[0] || "file", sizeBytes: Math.floor(media.data.length * 0.75), fileDate: when.toISOString().slice(0, 10) },
+                });
+              }
+            } catch (e) { console.error("WA media save failed:", e.message); }
+          }
+          console.log("WA live message saved:", chat.name, "-", sender);
+        } catch (e) {
+          console.error("WA save message failed:", e.message);
+        }
+      });
+      try {
+        await client.initialize();
+      } catch (e) {
+        if (!isCurrentClient()) return;
+        if (["qr", "authenticated", "ready"].includes(waState)) {
+          console.warn("WhatsApp initialization recovered after:", e.message);
+          return;
+        }
+        waState = "error";
+        waError = String(e.message || e);
+        console.error("WhatsApp init failed:", e);
+      }
+    } catch (e) {
+      waState = "error";
+      waError = String(e.message || e);
+      console.error("WhatsApp client init failed:", e);
+    } finally {
+      waStarting = false;
+    }
+  })();
+}
+
+if (!process.env.VERCEL) initWhatsApp();
+
 app.get("/api/admin/whatsapp/qr", requireAdmin, wrap(async (req, res) => {
-  res.json({ ok: !!waQrCode, qr: waQrCode || null });
+  res.json({ ok: !!waQrImage, status: waState, qr: waQrImage, error: waError });
 }));
 
 app.get("/api/admin/whatsapp/status", requireAdmin, wrap(async (req, res) => {
-  res.json({ ok: true, scanning: false, groups: [], selected: [] });
+  if (waState === "ready") void refreshWaGroups();
+  res.json({
+    ok: true,
+    status: waState,
+    qr: waQrImage,
+    hasQr: !!waQrRaw,
+    groups: waGroups,
+    groupsLoading: waState === "ready" && !waGroupsLoaded,
+    selected: waSelected,
+    error: waError,
+  });
 }));
+
+app.post("/api/admin/whatsapp/start", requireAdmin, wrap(async (req, res) => {
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: "شغّل الخادم محليًا لربط واتساب.", status: "disabled" });
+  }
+  initWhatsApp();
+  res.json({ ok: true, status: waState, qr: waQrImage, error: waError });
+}));
+
+app.post("/api/admin/whatsapp/select", requireAdmin, wrap(async (req, res) => {
+  const ids = Array.isArray(req.body?.groupIds) ? req.body.groupIds.filter((x) => typeof x === "string") : [];
+  waSelected = ids;
+  saveWaSelected();
+  res.json({ ok: true, selected: waSelected });
+}));
+
+app.post("/api/admin/whatsapp/logout", requireAdmin, wrap(async (req, res) => {
+  if (waStarting) return res.status(409).json({ error: "انتظر حتى يكتمل الاتصال قبل تسجيل الخروج." });
+  const client = waClient;
+  waClient = null;
+  waState = "disconnected";
+  waQrImage = null;
+  waQrRaw = null;
+  waGroups = [];
+  waGroupsLoaded = false;
+  waGroupsRefreshedAt = 0;
+  if (client) {
+    try { await client.logout(); } catch (e) { console.error("WhatsApp logout failed:", e); }
+    try { await client.destroy(); } catch (e) { console.error("WhatsApp client cleanup failed:", e); }
+  }
+  res.json({ ok: true, status: waState });
+}));
+
+/* ---------- auth routes ---------- */
 
 app.post("/api/auth/register", wrap(async (req, res) => {
   const name = String(req.body?.name || "").trim();
@@ -241,6 +508,7 @@ app.post("/api/auth/register", wrap(async (req, res) => {
     message: "تم تسجيلك بنجاح. انتظر تفعيل الإدارة خلال ساعتين.",
     price: SUB_PRICE,
     instapay: INSTAPAY,
+    vodafoneCash: VODAFONE_CASH,
   });
 }));
 
@@ -276,7 +544,7 @@ app.post("/api/auth/logout", wrap(async (req, res) => {
 app.get("/api/auth/me", wrap(async (req, res) => {
   const user = await currentUser(req);
   if (!user) return res.status(401).json({ error: "لا يوجد تسجيل دخول." });
-  res.json({ user: publicUser(user), price: SUB_PRICE, instapay: INSTAPAY });
+  res.json({ user: publicUser(user), price: SUB_PRICE, instapay: INSTAPAY, vodafoneCash: VODAFONE_CASH });
 }));
 
 /* admin routes */
@@ -302,6 +570,7 @@ app.get("/api/admin/users", requireAdmin, wrap(async (req, res) => {
     },
     price: SUB_PRICE,
     instapay: INSTAPAY,
+    vodafoneCash: VODAFONE_CASH,
     subDays: SUB_DAYS,
   });
 }));
@@ -423,10 +692,6 @@ app.get("/api/admin/status", requireAdmin, wrap(async (req, res) => {
   });
 }));
 
-app.get("/api/admin/whatsapp/status", requireAdmin, wrap(async (req, res) => {
-  res.json({ ok: true, scanning: false, groups: [], selected: [] });
-}));
-
 /* chat data routes */
 
 app.get("/api/chats", requireUser, wrap(async (req, res) => {
@@ -456,7 +721,7 @@ let statsCache = { at: 0, row: null };
 const searchCache = new Map();
 
 app.get("/api/stats", requireUser, wrap(async (req, res) => {
-  if (statsCache.row && Date.now() - statsCache.at < 300000) return res.json(statsCache.row);
+  if (req.query.fresh !== "1" && statsCache.row && Date.now() - statsCache.at < 300000) return res.json(statsCache.row);
   const [row] = await prisma.$queryRaw`
     SELECT
       (SELECT COUNT(*) FROM messages)::int AS messages,
@@ -470,6 +735,11 @@ app.get("/api/stats", requireUser, wrap(async (req, res) => {
   `;
   statsCache = { at: Date.now(), row };
   res.json(row);
+}));
+
+app.get("/api/messages/latest", requireUser, wrap(async (req, res) => {
+  const latest = await prisma.message.aggregate({ _max: { id: true } });
+  res.json({ id: latest._max.id || 0 });
 }));
 
 app.get("/api/messages", requireUser, wrap(async (req, res) => {
@@ -493,7 +763,8 @@ app.get("/api/messages", requireUser, wrap(async (req, res) => {
   // A full text scan is slow, so keep the last searches for a few minutes.
   const cacheKey = `${chatId}|${q}|${order}|${page}|${perPage}`;
   const cached = searchCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 300000) return res.json(cached.payload);
+  const fresh = req.query.fresh === "1";
+  if (!fresh && cached && Date.now() - cached.at < 300000) return res.json(cached.payload);
 
   const [total, rows] = await Promise.all([
     prisma.message.count({ where }),
@@ -606,13 +877,30 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "حدث خطأ في الخادم. حاول مرة أخرى." });
 });
 
-seedAdmin().catch((err) => console.error("Seed failed:", err.message));
+/* ---------- start server ---------- */
 
-// Only listen when run directly (local dev). On Vercel the app is exported.
+await seedAdmin();
+
 if (!process.env.VERCEL) {
-  app.listen(PORT, "127.0.0.1", () => {
+  const server = app.listen(PORT, "127.0.0.1", () => {
     console.log(`API and app on http://127.0.0.1:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const client = waClient;
+    waClient = null;
+    if (client) {
+      try { await client.destroy(); } catch (e) { console.error("WhatsApp shutdown failed:", e); }
+    }
+    try { await prisma.$disconnect(); } catch (e) { console.error("Prisma shutdown failed:", e); }
+    server.close();
+  };
+  process.once("SIGINT", () => { void shutdown(); });
+  process.once("SIGTERM", () => { void shutdown(); });
 }
 
+// Export app for Vercel serverless
 export default app;

@@ -33,8 +33,12 @@ export default function Admin({ user, onLogout }) {
   const [statusLoading, setStatusLoading] = useState(false);
   const [waQrCode, setWaQrCode] = useState(null);
   const [waGroups, setWaGroups] = useState([]);
+  const [waGroupsLoading, setWaGroupsLoading] = useState(false);
   const [waSelected, setWaSelected] = useState([]);
-  const [waBusy, setWaBusy] = useState(null);
+  const [waBusy, setWaBusy] = useState(false);
+  const [waState, setWaState] = useState("initializing");
+  const [waError, setWaError] = useState("");
+  const [waMsg, setWaMsg] = useState("");
 
   const load = useCallback(async () => {
     setError("");
@@ -75,6 +79,30 @@ export default function Admin({ user, onLogout }) {
     return () => clearInterval(id);
   }, [tab, loadStatus]);
 
+  const loadWa = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/whatsapp/status");
+      if (res.status === 401) return onLogout();
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "تعذر تحميل حالة واتساب.");
+      setWaState(json.status || "initializing");
+      setWaQrCode(json.qr || null);
+      setWaGroups(json.groups || []);
+      setWaGroupsLoading(!!json.groupsLoading);
+      setWaSelected(json.selected || []);
+      setWaError(json.error || "");
+    } catch (err) {
+      setWaError(err.message);
+    }
+  }, [onLogout]);
+
+  useEffect(() => {
+    if (tab !== "whatsapp") return;
+    loadWa();
+    const id = setInterval(loadWa, 3000);
+    return () => clearInterval(id);
+  }, [tab, loadWa]);
+
   async function act(id, action) {
     if (action === "delete" && !window.confirm("حذف هذا المستخدم؟ لن يستطيع الدخول أو التسجيل بهذا الرقم مرة أخرى.")) return;
     if (action === "reset-period" && !window.confirm("تصفير فترة الاشتراك؟ سيعود الحساب إلى «بانتظار التفعيل».")) return;
@@ -97,13 +125,46 @@ export default function Admin({ user, onLogout }) {
   }
 
   const items = data?.items || [];
+  const waActive = ["initializing", "qr", "authenticated", "ready"].includes(waState);
 
-  const handleWaSelectChange = (g) => {
+  async function handleWaSelectChange(g) {
     const selected = waSelected.includes(g.id)
       ? waSelected.filter((x) => x !== g.id)
       : [...waSelected, g.id];
     setWaSelected(selected);
-  };
+    setWaMsg("");
+    try {
+      const res = await fetch("/api/admin/whatsapp/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupIds: selected }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "تعذر حفظ اختيار المجموعات.");
+      setWaMsg("تم الحفظ. الرسائل الجديدة من هذه المجموعات ستظهر لكل المستخدمين.");
+    } catch (err) {
+      setWaMsg(err.message);
+    }
+  }
+
+  async function startWa() {
+    setWaBusy(true);
+    setWaMsg("");
+    try {
+      const res = await fetch("/api/admin/whatsapp/start", { method: "POST" });
+      if (res.status === 401) return onLogout();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "تعذر بدء واتساب.");
+      setWaState(json.status || "initializing");
+      setWaQrCode(json.qr || null);
+      setWaError(json.error || "");
+      await loadWa();
+    } catch (err) {
+      setWaMsg(err.message);
+    } finally {
+      setWaBusy(false);
+    }
+  }
 
   return (
     <div className="admin">
@@ -247,23 +308,33 @@ export default function Admin({ user, onLogout }) {
       {tab === "whatsapp" && (
         <div className="whatsapp-panel" dir="rtl">
           <h3>واتساب إنترنت</h3>
-          {waBusy && <div className="state"><h2>جاري التحميل…</h2></div>}
-          {waQrCode ? <div className="qr-code" dir="ltr">{waQrCode}</div> : <div className="state"><h2>اضغط زر المسح لربط واتساب</h2></div>}
+          <p className="wa-note">شغّل هذا التطبيق محليًا على الكمبيوتر. امسح الرمز بواتساب بيزنس، ثم اختر المجموعات. الرسائل الجديدة تُحفظ في قاعدة البيانات وتظهر لكل المستخدمين.</p>
+          {waState === "qr" && waQrCode && (
+            <div className="wa-qr-box">
+              <img src={waQrCode} alt="WhatsApp QR" width="280" height="280" />
+              <p>افتح واتساب بيزنس ← الإعدادات ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح هذا الرمز.</p>
+            </div>
+          )}
+          {waState === "initializing" && <div className="state"><h2>جاري تجهيز واتساب… انتظر ظهور الرمز أو المجموعات.</h2></div>}
+          {waState === "error" && <div className="auth-error" role="alert">خطأ في واتساب: {waError || "المكتبة غير جاهزة. تأكد أن الخادم يعمل محليًا."}</div>}
+          {waState === "disconnected" && <div className="state"><h2>واتساب غير متصل. اضغط «ابدأ المسح».</h2></div>}
+          {waState === "authenticated" && <div className="state"><h2>تم الربط… جاري تحميل المجموعات.</h2></div>}
+          {waState === "ready" && <div className="wa-ready">متصل بواتساب. اختر المجموعات بالأسفل.</div>}
+          {waError && waState !== "error" && <div className="auth-error" role="alert">{waError}</div>}
+          {waMsg && <div className="wa-msg" role="status">{waMsg}</div>}
+          {waState === "ready" && waGroupsLoading && <div className="state"><h2>جارٍ تحميل مجموعات واتساب…</h2></div>}
           {waGroups.length > 0 && (
             <div className="groups-list">
-              <h4>المجموعات</h4>
+              <h4>المجموعات ({waGroups.length}) — اختر للبث المباشر</h4>
               {waGroups.map((g) => (
                 <label key={g.id} className="group-item">
-                  <input
-                    type="checkbox"
-                    checked={waSelected.includes(g.id)}
-                    onChange={handleWaSelectChange(g)}
-                  />
+                  <input type="checkbox" checked={waSelected.includes(g.id)} onChange={() => handleWaSelectChange(g)} />
                   <span>{g.name}</span>
                 </label>
               ))}
             </div>
           )}
+          {waState === "ready" && !waGroupsLoading && waGroups.length === 0 && <div className="state"><h2>لا توجد مجموعات بعد. تأكد أن الرقم عضو في مجموعات.</h2></div>}
           {waSelected.length > 0 && (
             <div className="selected-groups">
               <h4>المجموعات المختارة: {waSelected.length}</h4>
@@ -272,9 +343,9 @@ export default function Admin({ user, onLogout }) {
               ))}
             </div>
           )}
-          {(!waQrCode || waSelected.length > 0) && (
-            <button type="button" className="btn btn-primary" onClick={() => setWaBusy(true)}>ابدأ المسح</button>
-          )}
+          <button type="button" className="btn btn-primary" disabled={waBusy || waActive} onClick={startWa}>
+            {waBusy || waState === "initializing" ? "جاري البدء…" : waState === "qr" ? "امسح الرمز أعلاه" : waState === "authenticated" ? "جاري تحميل المجموعات…" : waState === "ready" ? "متصل" : "ابدأ المسح"}
+          </button>
         </div>
       )}
 

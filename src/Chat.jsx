@@ -159,24 +159,38 @@ export default function Chat({ user, onLogout }) {
   const [stats, setStats] = useState(null);
   const timer = useRef(null);
   const toastTimer = useRef(null);
+  const latestMessageId = useRef(null);
 
-  const load = useCallback(async (q, p, signal) => {
-    setLoading(true);
-    setError("");
+  const load = useCallback(async (q, p, signal, quiet = false, fresh = false) => {
+    if (!quiet) {
+      setLoading(true);
+      setError("");
+    }
     try {
-      const params = new URLSearchParams({ page: String(p), perPage: String(PER_PAGE) });
+      const params = new URLSearchParams({ page: String(p), perPage: String(PER_PAGE), order: "desc" });
       if (q) params.set("q", q);
-      const res = await fetch(`/api/messages?${params}`, { signal });
-      if (res.status === 401) return onLogout?.();
+      if (fresh) params.set("fresh", "1");
+      const res = await fetch(`/api/messages?${params}`, { signal, cache: "no-store" });
+      if (res.status === 401) {
+        onLogout?.();
+        return false;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       setData(json);
+      const newestId = json.items.reduce((max, message) => Math.max(max, message.id), 0);
+      latestMessageId.current = Math.max(latestMessageId.current || 0, newestId);
+      return true;
     } catch (err) {
-      if (err.name !== "AbortError") setError(err.message);
+      if (err.name !== "AbortError") {
+        if (quiet) console.error("Live message refresh failed:", err);
+        else setError(err.message);
+      }
+      return false;
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!quiet && !signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [onLogout]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -196,6 +210,53 @@ export default function Chat({ user, onLogout }) {
       .catch((err) => { if (err.name !== "AbortError") setStats(null); });
     return () => ctrl.abort();
   }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let checking = false;
+
+    async function checkForNewMessages() {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const res = await fetch("/api/messages/latest", { signal: ctrl.signal, cache: "no-store" });
+        if (res.status === 401) {
+          onLogout?.();
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const { id } = await res.json();
+        if (latestMessageId.current === null) {
+          latestMessageId.current = id;
+          return;
+        }
+        if (id > latestMessageId.current) {
+          if (!await load(applied, page, ctrl.signal, true, true)) return;
+          latestMessageId.current = id;
+          const statsRes = await fetch("/api/stats?fresh=1", { signal: ctrl.signal, cache: "no-store" });
+          if (statsRes.status === 401) {
+            onLogout?.();
+            return;
+          }
+          if (!statsRes.ok) throw new Error(`HTTP ${statsRes.status}`);
+          setStats(await statsRes.json());
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") console.error("Live message check failed:", err);
+      } finally {
+        checking = false;
+      }
+    }
+
+    const interval = setInterval(checkForNewMessages, 10000);
+    document.addEventListener("visibilitychange", checkForNewMessages);
+    checkForNewMessages();
+    return () => {
+      ctrl.abort();
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", checkForNewMessages);
+    };
+  }, [applied, page, load, onLogout]);
 
   useEffect(() => {
     function onKey(e) {

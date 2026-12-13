@@ -1,5 +1,38 @@
 import { useState } from "react";
 
+const PAYMENT_METHODS = [
+  { id: "instapay", name: "InstaPay", number: "01104807751" },
+  { id: "vodafone-cash", name: "Vodafone Cash", number: "01002778090" },
+];
+
+function PaymentMethods({ instapay, vodafoneCash, copied, onCopy }) {
+  const methods = [
+    { ...PAYMENT_METHODS[0], number: instapay || PAYMENT_METHODS[0].number },
+    { ...PAYMENT_METHODS[1], number: vodafoneCash || PAYMENT_METHODS[1].number },
+  ];
+
+  return (
+    <div className="payment-methods">
+      {methods.map((method) => (
+        <div className="payment-method" key={method.id}>
+          <div className="payment-method-info">
+            <span className="payment-name">{method.name}</span>
+            <code className="payment-number" dir="ltr">{method.number}</code>
+          </div>
+          <button
+            type="button"
+            className="btn payment-copy"
+            onClick={() => onCopy(method.number)}
+            aria-label={`نسخ رقم ${method.name}`}
+          >
+            {copied === method.number ? "تم النسخ" : "نسخ الرقم"}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Auth({ onLogin }) {
   const [mode, setMode] = useState("login");
   const [name, setName] = useState("");
@@ -8,11 +41,13 @@ export default function Auth({ onLogin }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState("");
+  const [copyError, setCopyError] = useState("");
 
   function switchMode(next) {
     setMode(next);
     setError("");
+    setCopyError("");
     setDone(null);
   }
 
@@ -43,13 +78,16 @@ export default function Auth({ onLogin }) {
     }
   }
 
-  async function copyInstapay(value) {
+  async function copyPayment(value) {
+    setCopyError("");
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setCopied(value);
+      window.setTimeout(() => {
+        setCopied((current) => current === value ? "" : current);
+      }, 1800);
     } catch {
-      setCopied(false);
+      setCopyError("تعذر نسخ الرقم تلقائيًا. يمكنك تحديده ونسخه يدويًا.");
     }
   }
 
@@ -68,13 +106,14 @@ export default function Auth({ onLogin }) {
 
           <div className="pay-box">
             <h2>اشتراك {done.price} جنيه شهريًا</h2>
-            <p>حوّل المبلغ على إنستاباي إلى هذا العنوان:</p>
-            <div className="pay-address">
-              <code dir="ltr">{done.instapay}</code>
-              <button type="button" className="btn btn-sm" onClick={() => copyInstapay(done.instapay)}>
-                {copied ? "تم النسخ" : "نسخ"}
-              </button>
-            </div>
+            <p>ادفع عبر InstaPay أو Vodafone Cash على أحد الرقمين:</p>
+            <PaymentMethods
+              instapay={done.instapay}
+              vodafoneCash={done.vodafoneCash}
+              copied={copied}
+              onCopy={copyPayment}
+            />
+            {copyError && <p className="payment-error" role="alert">{copyError}</p>}
             <p className="auth-note">بعد الدفع تواصل مع الإدارة لتأكيد التفعيل. التفعيل يفتح الحساب 30 يومًا.</p>
           </div>
 
@@ -165,9 +204,12 @@ export default function Auth({ onLogin }) {
           </button>
 
           {mode === "register" && (
-            <p className="auth-note">
-              بعد التسجيل انتظر تفعيل الإدارة. الاشتراك {done?.price || 100} جنيه شهريًا على إنستاباي ahmedgfathy@instapay.
-            </p>
+            <div className="register-payment">
+              <p>الاشتراك {done?.price || 100} جنيه شهريًا. يمكنك الدفع عبر:</p>
+              <PaymentMethods copied={copied} onCopy={copyPayment} />
+              {copyError && <p className="payment-error" role="alert">{copyError}</p>}
+              <p className="auth-note">بعد التسجيل انتظر تفعيل الإدارة.</p>
+            </div>
           )}
         </form>
       </div>
