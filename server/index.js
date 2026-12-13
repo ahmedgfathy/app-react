@@ -347,6 +347,45 @@ app.delete("/api/admin/users/:id", requireAdmin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get("/api/admin/status", requireAdmin, wrap(async (req, res) => {
+  const now = nowIso();
+  let db = null;
+  try {
+    const [messages, chats, users, media, sessions, activeSessions, pendingUsers, deletedUsers] = await Promise.all([
+      prisma.message.count(),
+      prisma.chat.count(),
+      prisma.user.count(),
+      prisma.media.count(),
+      prisma.session.count(),
+      prisma.session.count({ where: { expiresAt: { gt: now } } }),
+      prisma.user.count({ where: { status: "pending" } }),
+      prisma.user.count({ where: { status: "deleted" } }),
+    ]);
+    db = { messages, chats, users, media, sessions, activeSessions, pendingUsers, deletedUsers };
+  } catch (err) {
+    db = { error: String(err.message).slice(0, 200) };
+  }
+  let dbHost = "not set";
+  try { dbHost = new URL(process.env.DATABASE_URL || "").hostname || "unknown"; } catch { dbHost = "invalid url"; }
+  res.json({
+    ok: true,
+    env: process.env.VERCEL ? "vercel" : "local",
+    dbHost,
+    db,
+    server: {
+      node: process.version,
+      platform: process.platform,
+      uptimeSeconds: Math.round(process.uptime()),
+      memory: {
+        rss: process.memoryUsage().rss,
+        heapUsed: process.memoryUsage().heapUsed,
+        heapTotal: process.memoryUsage().heapTotal,
+      },
+      now,
+    },
+  });
+}));
+
 /* chat data routes */
 
 app.get("/api/chats", requireUser, wrap(async (req, res) => {

@@ -23,10 +23,14 @@ function daysText(user) {
 }
 
 export default function Admin({ user, onLogout }) {
+  const [tab, setTab] = useState("users");
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [statusError, setStatusError] = useState("");
+  const [statusLoading, setStatusLoading] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -41,7 +45,31 @@ export default function Admin({ user, onLogout }) {
     }
   }, [onLogout]);
 
+  const loadStatus = useCallback(async () => {
+    setStatusError("");
+    setStatusLoading(true);
+    try {
+      const res = await fetch("/api/admin/status");
+      if (res.status === 401) return onLogout();
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "تعذر تحميل الحالة.");
+      setStatus(json);
+    } catch (err) {
+      setStatusError(err.message);
+    } finally {
+      setStatusLoading(false);
+    }
+  }, [onLogout]);
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (tab === "status") loadStatus();
+  }, [tab, loadStatus]);
+  useEffect(() => {
+    if (tab !== "status") return;
+    const id = setInterval(loadStatus, 30000);
+    return () => clearInterval(id);
+  }, [tab, loadStatus]);
 
   async function act(id, action) {
     if (action === "delete" && !window.confirm("حذف هذا المستخدم؟ لن يستطيع الدخول أو التسجيل بهذا الرقم مرة أخرى.")) return;
@@ -79,7 +107,12 @@ export default function Admin({ user, onLogout }) {
         </div>
       </header>
 
-      {data && (
+      <div className="admin-tabs" role="tablist">
+        <button type="button" className={tab === "users" ? "is-active" : ""} onClick={() => setTab("users")}>الأعضاء</button>
+        <button type="button" className={tab === "status" ? "is-active" : ""} onClick={() => setTab("status")}>حالة النظام</button>
+      </div>
+
+      {tab === "users" && data && (
         <div className="admin-counts">
           <span className="chip">الكل <b>{data.counts.all}</b></span>
           <span className="chip chip-pending">بانتظار التفعيل <b>{data.counts.pending}</b></span>
@@ -92,6 +125,7 @@ export default function Admin({ user, onLogout }) {
 
       {error && <div className="auth-error" role="alert">{error}</div>}
 
+      {tab === "users" && (
       <div className="table-card admin-table-card">
         {!data && !error && <div className="state"><h2>جارٍ التحميل…</h2></div>}
         {data && items.length === 0 && <div className="state"><h2>لا يوجد مستخدمون بعد</h2></div>}
@@ -159,6 +193,44 @@ export default function Admin({ user, onLogout }) {
           </div>
         )}
       </div>
+      )}
+
+      {tab === "status" && (
+        <div className="status-panel">
+          {statusLoading && !status && <div className="state"><h2>جارٍ التحميل…</h2></div>}
+          {statusError && <div className="auth-error" role="alert">{statusError}</div>}
+          {status && (
+            <div className="status-grid">
+              <div className="status-card">
+                <h3>قاعدة البيانات</h3>
+                <ul>
+                  <li><span>المضيف</span><b dir="ltr">{status.dbHost}</b></li>
+                  <li><span>البيئة</span><b>{status.env}</b></li>
+                  <li><span>رسائل</span><b>{status.db.messages?.toLocaleString?.("en-US") ?? status.db.messages}</b></li>
+                  <li><span>محادثات</span><b>{status.db.chats}</b></li>
+                  <li><span>مستخدمون</span><b>{status.db.users}</b></li>
+                  <li><span>ملفات وسائط</span><b>{status.db.media}</b></li>
+                  <li><span>جلسات</span><b>{status.db.sessions}</b></li>
+                  <li><span>جلسات نشطة</span><b>{status.db.activeSessions}</b></li>
+                  <li><span>بانتظار التفعيل</span><b>{status.db.pendingUsers}</b></li>
+                  <li><span>محذوفون</span><b>{status.db.deletedUsers}</b></li>
+                </ul>
+              </div>
+              <div className="status-card">
+                <h3>الخادم</h3>
+                <ul>
+                  <li><span>Node</span><b>{status.server.node}</b></li>
+                  <li><span>المنصة</span><b>{status.server.platform}</b></li>
+                  <li><span>وقت التشغيل</span><b>{Math.floor(status.server.uptimeSeconds / 60)} min</b></li>
+                  <li><span>الذاكرة (RSS)</span><b>{Math.round(status.server.memory.rss / 1024 / 1024)} MB</b></li>
+                  <li><span>الذاكرة (Heap)</span><b>{Math.round(status.server.memory.heapUsed / 1024 / 1024)} / {Math.round(status.server.memory.heapTotal / 1024 / 1024)} MB</b></li>
+                  <li><span>الوقت</span><b dir="ltr">{status.server.now}</b></li>
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {notice && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
